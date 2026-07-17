@@ -41,12 +41,41 @@ export async function POST(request: NextRequest) {
       history: formattedHistory,
     });
 
-    // 7. Send the new prompt natively through the multi-turn session
-    const result = await chat.sendMessage(message);
-    const text = result.response.text();
+    // 7. Send the new prompt through a streaming session
+    const streamResult = await chat.sendMessageStream(message);
 
-    // 8. Return the enhanced description response back to the client
-    return NextResponse.json({ response: text });
+    const stream = new ReadableStream({
+      start(controller) {
+        const encoder = new TextEncoder();
+        let lastText = '';
+
+        (async () => {
+          try {
+            for await (const chunk of streamResult.stream) {
+              const text = typeof chunk.text === 'function'
+                ? chunk.text()
+                : chunk.candidates?.[0]?.content?.parts?.map(part => 'text' in part ? part.text : '').join('') || '';
+              const delta = text.startsWith(lastText) ? text.slice(lastText.length) : text;
+              lastText = text;
+
+              controller.enqueue(encoder.encode(delta));
+            }
+
+            await streamResult.response;
+            controller.close();
+          } catch (streamError: any) {
+            controller.error(streamError);
+          }
+        })();
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
 
   } catch (error: any) {
     console.error('Gemini API Route Error:', error.message);

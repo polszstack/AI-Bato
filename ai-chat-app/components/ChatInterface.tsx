@@ -42,7 +42,14 @@ export default function ChatInterface(): JSX.Element {
       timestamp: new Date().toISOString(),
     };
 
-    setMessages(prev => [...prev, userMessage]);
+    const assistantIndex = messages.length + 1;
+    const placeholderMessage: Message = {
+      role: 'assistant',
+      content: '',
+      timestamp: new Date().toISOString(),
+    };
+
+    setMessages(prev => [...prev, userMessage, placeholderMessage]);
     setInput('');
     setIsLoading(true);
 
@@ -65,34 +72,48 @@ export default function ChatInterface(): JSX.Element {
         }),
       });
 
-      const data = await response.json();
-
       if (!response.ok) {
-        throw new Error(data.error || 'HTTP error! status: ' + response.status);
+        const errorData = await response.json().catch(() => null);
+        throw new Error(
+          errorData?.error || 'HTTP error! status: ' + response.status
+        );
       }
 
-      if (data.error) {
-        throw new Error(data.error);
+      if (!response.body) {
+        throw new Error('No response body from the server');
       }
 
-      const aiMessage: Message = {
-        role: 'assistant',
-        content: data.response || 'No response received',
-        timestamp: new Date().toISOString(),
-      };
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
 
-      setMessages(prev => [...prev, aiMessage]);
+      while (true) {
+        const { value, done: readerDone } = await reader.read();
+        if (readerDone) break;
+
+        const chunkText = decoder.decode(value, { stream: true });
+        setMessages(prev =>
+          prev.map((msg, index) =>
+            index === assistantIndex
+              ? { ...msg, content: msg.content + chunkText }
+              : msg
+          )
+        );
+      }
     } catch (error: unknown) {
       console.error('Error:', error);
       const errorMessage: Message = {
         role: 'assistant',
-        content: error instanceof Error 
-          ? error.message 
+        content: error instanceof Error
+          ? error.message
           : 'Sorry, I encountered an error. Please try again.',
         timestamp: new Date().toISOString(),
         isError: true,
       };
-      setMessages(prev => [...prev, errorMessage]);
+      setMessages(prev =>
+        prev.map((msg, index) =>
+          index === assistantIndex ? errorMessage : msg
+        )
+      );
     } finally {
       setIsLoading(false);
       inputRef.current?.focus();
