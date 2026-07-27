@@ -35,6 +35,13 @@ export default function ChatInterface(): JSX.Element {
   const isGitHubPagesDeployment = typeof window !== 'undefined' && window.location.hostname.includes('github.io');
   const useDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || isGitHubPagesDeployment;
 
+  const getApiUrl = (): string => {
+    if (typeof window === 'undefined') return '/api/chat';
+    const protocol = window.location.protocol;
+    const host = window.location.host;
+    return `${protocol}//${host}/api/chat`;
+  };
+
   const generateDemoReply = (message: string): string => {
     const lowerMessage = message.toLowerCase();
 
@@ -94,7 +101,7 @@ export default function ChatInterface(): JSX.Element {
       if (useDemoMode) {
         assistantReply = await simulateDemoResponse(input.trim());
       } else {
-        const response = await fetch('/api/chat', {
+        const response = await fetch(getApiUrl(), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
