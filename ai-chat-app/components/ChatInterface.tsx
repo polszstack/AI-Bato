@@ -32,6 +32,32 @@ export default function ChatInterface(): JSX.Element {
     }
   };
 
+  const isGitHubPagesDeployment = typeof window !== 'undefined' && window.location.hostname.includes('github.io');
+  const useDemoMode = process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || isGitHubPagesDeployment;
+
+  const generateDemoReply = (message: string): string => {
+    const lowerMessage = message.toLowerCase();
+
+    if (lowerMessage.includes('email')) {
+      return 'I can help draft a polished email. Share the audience, tone, and goal, and I’ll shape a strong first draft for you.';
+    }
+
+    if (lowerMessage.includes('code') || lowerMessage.includes('debug')) {
+      return 'I would isolate the error, reproduce it with a small example, and check the most recent change first so the fix stays focused.';
+    }
+
+    if (lowerMessage.includes('explain')) {
+      return 'I would explain it step by step, use a simple analogy, and break the topic into smaller parts so it is easier to follow.';
+    }
+
+    return 'This GitHub Pages preview is running in demo mode. Share a prompt and I will respond with a helpful example while the full Gemini-backed experience is hosted on a server-based platform.';
+  };
+
+  const simulateDemoResponse = async (message: string): Promise<string> => {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    return generateDemoReply(message);
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
@@ -49,6 +75,11 @@ export default function ChatInterface(): JSX.Element {
       timestamp: new Date().toISOString(),
     };
 
+    const requestHistory = messages.slice(-10).map(msg => ({
+      role: msg.role,
+      content: msg.content,
+    }));
+
     setMessages(prev => [...prev, userMessage, placeholderMessage]);
     setInput('');
     setIsLoading(true);
@@ -58,44 +89,56 @@ export default function ChatInterface(): JSX.Element {
     }
 
     try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: input.trim(),
-          history: messages.slice(-10).map(msg => ({
-            role: msg.role,
-            content: msg.content,
-          })),
-        }),
-      });
+      let assistantReply = '';
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => null);
-        throw new Error(
-          errorData?.error || 'HTTP error! status: ' + response.status
-        );
+      if (useDemoMode) {
+        assistantReply = await simulateDemoResponse(input.trim());
+      } else {
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: input.trim(),
+            history: requestHistory,
+          }),
+        });
+
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => null);
+          throw new Error(
+            errorData?.error || 'HTTP error! status: ' + response.status
+          );
+        }
+
+        if (!response.body) {
+          throw new Error('No response body from the server');
+        }
+
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+
+        while (true) {
+          const { value, done: readerDone } = await reader.read();
+          if (readerDone) break;
+
+          const chunkText = decoder.decode(value, { stream: true });
+          assistantReply += chunkText;
+          setMessages(prev =>
+            prev.map((msg, index) =>
+              index === assistantIndex
+                ? { ...msg, content: msg.content + chunkText }
+                : msg
+            )
+          );
+        }
       }
 
-      if (!response.body) {
-        throw new Error('No response body from the server');
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-
-      while (true) {
-        const { value, done: readerDone } = await reader.read();
-        if (readerDone) break;
-
-        const chunkText = decoder.decode(value, { stream: true });
+      if (useDemoMode) {
         setMessages(prev =>
           prev.map((msg, index) =>
-            index === assistantIndex
-              ? { ...msg, content: msg.content + chunkText }
-              : msg
+            index === assistantIndex ? { ...msg, content: assistantReply } : msg
           )
         );
       }
@@ -209,6 +252,12 @@ export default function ChatInterface(): JSX.Element {
                 Ask anything, get instant answers
               </p>
               
+              {useDemoMode && (
+                <div className={`mb-6 rounded-2xl border px-4 py-3 text-sm ${darkMode ? 'border-blue-500/40 bg-blue-500/10 text-blue-200' : 'border-blue-200 bg-blue-50 text-blue-700'}`}>
+                  GitHub Pages preview is running in demo mode. The full Gemini experience requires a server-backed host.
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full max-w-xl">
                 {[
                   { text: 'Write a professional email', icon: '📧' },
